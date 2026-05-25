@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
+use Illuminate\Auth\Events\Registered;
 
 use App\Jobs\SendWelcomeEmailJob;
 
@@ -41,7 +42,7 @@ class AuthService
             return $user;
         });
 
-        SendWelcomeEmailJob::dispatch($user);
+        event(new Registered($user));
 
         return $user;
     }
@@ -60,10 +61,7 @@ class AuthService
 
         // ユーザーが存在しない、またはパスワードが一致しない場合は同じエラーを返す
         // (ユーザー存在の有無を攻撃者に知らせないため)
-        if (!Auth::attempt([
-            'email' => $dto->email,
-            'password' => $dto->password,
-        ])) {
+        if (! Auth::attempt(['email' => $dto->email, 'password' => $dto->password])) {
             throw ValidationException::withMessages([
                 'email' => __('auth.failed'),
             ]);
@@ -74,9 +72,7 @@ class AuthService
 
         // パスワードハッシュのアップグレード (bcryptコスト変更時など)
         if (Hash::needsRehash($user->password)) {
-            $user->forceFill([
-                'password' => Hash::make($dto->password)
-            ])->save();
+            $user->forceFill(['password' => Hash::make($dto->password)])->save();
         }
 
         return $user;
