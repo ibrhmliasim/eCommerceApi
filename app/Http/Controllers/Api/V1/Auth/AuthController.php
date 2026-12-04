@@ -3,18 +3,16 @@
 namespace App\Http\Controllers\Api\V1\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Services\AuthService;
-
-use App\DTOs\Auth\LoginDTO;
-use App\DTOs\Auth\RegisterDTO;
-
-use App\Http\Requests\Auth\LoginRequest;
-use App\Http\Requests\Auth\RegisterRequest;
-
-use App\Http\Resources\UserResource;
 
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+
+use App\Services\Auth\AuthService;
+use App\DTOs\Auth\LoginDTO;
+use App\DTOs\Auth\RegisterDTO;
+use App\Http\Resources\UserResource;
+use App\Http\Requests\Auth\LoginRequest;
+use App\Http\Requests\Auth\RegisterRequest;
 
 class AuthController extends Controller
 {
@@ -55,11 +53,11 @@ class AuthController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return response()->json(['message' => 'Logged out successfully']);
+        return response()->json(['message' => __('auth.logout_success')]);
     }
 
-    public function me(Request $request): UserResource
+    public function me(Request $request): JsonResponse
     {
-        return UserResource::make($request->user());
+        return UserResource::make($request->user())->response();
     }
 }

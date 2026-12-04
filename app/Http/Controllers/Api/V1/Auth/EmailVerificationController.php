@@ -1,4 +1,5 @@
 <?php
+//Won't Fix / By Design - EmailVerificationController、メール検証のためのサービスレイヤーを追加しないように、厚みのある構造になります。AuthServiceはログイン/登録プロセス専用です。
 
 namespace App\Http\Controllers\Api\V1\Auth;
 
@@ -13,41 +14,35 @@ use App\Models\User;
 
 class EmailVerificationController extends Controller
 {
-    /**
-     * 検証の概要
-     * @param mixed $id
-     * @param mixed $hash
-     * @throws AuthorizationException
-     * @return JsonResponse
-     */
-    public function verify($id, $hash): JsonResponse
+    public function verify(Request $request): JsonResponse
     {
-        $user = User::findOrFail($id);
+        $user = User::find($request->query('id'));
 
-        if (! hash_equals((string) $hash, sha1($user->getEmailForVerification()))) {
-            throw new AuthorizationException();
+        if (! $user || ! hash_equals(sha1($user->getEmailForVerification()), (string) $request->query('hash'))) {
+            throw new AuthorizationException(__('auth.invalid_verification_link'));
         }
 
         if ($user->hasVerifiedEmail()) {
-            return response()->json(['message' => 'Email already verified'], 400);
+            return response()->json(['message' => __('auth.email_already_verified')], 409);
         }
 
-        $user->markEmailAsVerified();
+        if ($user->markEmailAsVerified()) {
+            event(new Verified($user));
+        }
 
-        event(new Verified($user));
-
-        return response()->json(['message' => 'Email verified successfully']);
+        return response()->json(['message' => __('auth.email_verified')]);
     }
 
-    /**
-     * 再送の概要
-     * @param Request $request
-     * @return JsonResponse
-     */
     public function resend(Request $request): JsonResponse
     {
-        $request->user()->sendEmailVerificationNotification();
+        $user = $request->user();
 
-        return response()->json(['message' => 'Email verification sent']);
+        if ($user->hasVerifiedEmail()) {
+            return response()->json(['message' => __('auth.email_already_verified')], 409);
+        }
+
+        $user->sendEmailVerificationNotification();
+
+        return response()->json(['message' => __('auth.verification_sent')]);
     }
 }

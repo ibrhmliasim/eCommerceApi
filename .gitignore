@@ -1,13 +1,16 @@
 *.log
 .DS_Store
 .env
+.env.docker
 .env.backup
 .env.production
+
 .phpactor.json
 .phpunit.result.cache
 /.codex
 /.cursor/
 /.idea
+/.aiassistant
 /.nova
 /.phpunit.cache
 /.vscode
@@ -24,5 +27,4 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 Thumbs.db
-schema_final.sql
 _ide_helper.php

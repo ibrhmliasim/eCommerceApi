@@ -13,6 +13,7 @@
         "predis/predis": "^3.4"
     },
     "require-dev": {
+        "barryvdh/laravel-debugbar": "^4.3",
         "barryvdh/laravel-ide-helper": "^3.7",
         "fakerphp/faker": "^1.23",
         "kitloong/laravel-migrations-generator": "^7.3",
@@ -69,6 +70,11 @@
         ],
         "pre-package-uninstall": [
             "Illuminate\\Foundation\\ComposerScripts::prePackageUninstall"
+        ],
+        "verify": [
+            "pint --test",
+            "@php artisan test",
+            "@composer audit"
         ]
     },
     "extra": {

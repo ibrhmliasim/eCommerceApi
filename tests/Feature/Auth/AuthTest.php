@@ -6,6 +6,11 @@ use Tests\TestCase;
 
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
+
+use App\Notifications\VerifyEmailNotification;
+use App\Notifications\WelcomeNotification;
+
 
 class AuthTest extends TestCase
 {
@@ -17,6 +22,8 @@ class AuthTest extends TestCase
 
     public function test_user_can_register(): void
     {
+        Notification::fake();
+        
         $response = $this->postJson('/api/v1/auth/register', [
             'email'                 => 'test@test.com',
             'password'              => 'password123',
@@ -65,6 +72,24 @@ class AuthTest extends TestCase
                  ->assertJsonValidationErrors(['email', 'password']);
     }
 
+    public function test_register_sends_welcome_and_verify_notifications(): void
+    {
+        Notification::fake();
+
+        $this->postJson('/api/v1/auth/register', [
+            'first_name'            => 'John',
+            'last_name'             => 'Doe',
+            'email'                 => 'john@example.com',
+            'password'              => 'password123',
+            'password_confirmation' => 'password123',
+        ])->assertCreated();
+
+        $user = User::where('email', 'john@example.com')->first();
+
+        Notification::assertSentTo($user, WelcomeNotification::class);
+        Notification::assertSentTo($user, VerifyEmailNotification::class);
+    }
+
     // =========================================================
     //  Login / ログイン
     // =========================================================
@@ -88,6 +113,24 @@ class AuthTest extends TestCase
                  ->assertJsonStructure([
                      'data' => ['id', 'email'],
                  ]);        
+    }
+
+    public function test_unverified_user_can_login(): void
+    {
+        // 現在のポリシーを明示的に文書化します。未確認の人でもログインできます。
+        // 検証済みのミドルウェアをチェックアウト/注文に追加するとき、そこに別のテストを追加します
+        $user = User::factory()->create([
+            'email'             => 'test@test.com',
+            'password'          => bcrypt('password123'),
+            'email_verified_at' => null,
+        ]);
+
+        $this->withHeaders(['Referer' => 'http://localhost:3000'])
+            ->postJson('/api/v1/auth/login', [
+                'email'    => 'test@test.com',
+                'password' => 'password123',
+            ])
+            ->assertOk();
     }
 
     public function test_login_fails_with_wrong_password(): void
@@ -125,6 +168,24 @@ class AuthTest extends TestCase
                  ->assertJsonValidationErrors(['email']);
     }
 
+    public function test_login_response_contains_email_verified_at(): void
+    {
+        $user = User::factory()->create([
+            'email'    => 'test@test.com',
+            'password' => bcrypt('password123'),
+        ]);
+
+        $this->withHeaders(['Referer' => 'http://localhost:3000'])
+            ->postJson('/api/v1/auth/login', [
+                'email'    => 'test@test.com',
+                'password' => 'password123',
+            ])
+            ->assertOk()
+            ->assertJsonStructure([
+                'data' => ['id', 'email', 'email_verified_at'],
+            ]);
+    }
+
     // =========================================================
     //  Logout / ログアウト
     // =========================================================
@@ -144,7 +205,7 @@ class AuthTest extends TestCase
                      ->postJson('/api/v1/auth/logout');
 
         $response->assertStatus(200)
-                 ->assertJson(['message' => 'Logged out successfully']);
+                 ->assertJson(['message' => __('auth.logout_success')]);
         
         $this->assertGuest('web');         
     }
@@ -165,7 +226,7 @@ class AuthTest extends TestCase
         /** @var User $user */
         $user = User::factory()->create();
 
-        $response = $this->actingAs($user)
+        $response = $this->actingAs($user, 'web')
                          ->getJson('/api/v1/auth/me');
 
         $response->assertStatus(200)
