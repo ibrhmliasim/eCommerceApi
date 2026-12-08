@@ -4,13 +4,12 @@ namespace App\Services\Auth;
 
 use App\DTOs\Auth\LoginDTO;
 use App\DTOs\Auth\RegisterDTO;
+use App\Exceptions\Auth\InvalidCredentialsException;
 use App\Models\User;
-
+use Illuminate\Auth\Events\Registered;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use App\Exceptions\Auth\InvalidCredentialsException;
-use Illuminate\Auth\Events\Registered;
 
 class AuthService
 {
@@ -66,7 +65,8 @@ class AuthService
     }
 
      /**
-     * ログアウト — Authガードのみ担当。セッション破棄はControllerで。
+     * ログアウト — Authガードのみ担当。セッション破棄はControllerです。
+     * 
      * @return void
      */
     public function logout(): void
