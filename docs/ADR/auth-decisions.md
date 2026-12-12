@@ -318,27 +318,64 @@
 
 ---
 
-### AUTH-11: Допущение User Enumeration(атака перебора) на этапе регистрации ради UX и поддержки Soft Deletes
+### AUTH-11: Допущение User Enumeration на регистрации и восстановление soft-deleted аккаунта в течение 30 дней
 
 **Status:** Accepted
+**Last revised:** 2026-12-12
 
-**Выбрали:** Стандартная валидация уникальности email `Rule::unique('users', 'email')->whereNull('deleted_at')` с возвратом явной ошибки `422 Unprocessable Entity` (_"Этот email уже занят"_).
+**Контекст:**
+`POST /api/v1/auth/register` должен отличать «email свободен» от «email занят». Запись в `users` создаётся только после верификации (AUTH-15), поэтому `422` на регистрации означает, что в MySQL уже есть `User` с таким email. Это может быть активный аккаунт или аккаунт, удалённый мягко (`deleted_at IS NOT NULL`). `UNIQUE` на `users.email` не знает про `deleted_at` и видит обе строки одинаково.
 
-**Почему (Приоритет продуктового UX и гигиены данных):**
+**Выбрали:**
 
-- **Продуктовый UX:** Попытка скрыть существование email при регистрации (например, возврат `200 OK` и отправка скрытого письма «Вы уже зарегистрированы») критически усложняет флоу для реального клиента. Пользователь должен мгновенно видеть ошибку ввода, чтобы переключиться на форму логина или исправить опечатку.
-- **Бизнес-логика Soft Deletes:** Мы используем мягкое удаление пользователей. Если клиент удалил свой старый профиль (`deleted_at` не null), его email криптографически освобождается. Наличие скоупа `whereNull` гарантирует, что бывший клиент сможет зарегистрироваться заново с чистого листа, не создавая конфликтов в БД.
+1. **Явная ошибка вместо маскировки.** Занятый email возвращает `422 Unprocessable Entity` с кодом `EMAIL_TAKEN`.
+2. **Строгая валидация без скоупа на soft delete.** В `RegisterRequest` стоит `Rule::unique('users', 'email')` без `whereNull('deleted_at')`, и валидатор видит те же строки, что и `UNIQUE` в БД. Схема не меняется.
+3. **Различие активного и удалённого аккаунта после провала валидации.** Если уникальность не прошла, проверяется `User::onlyTrashed()->where('email', $email)->exists()`:
+    - активный аккаунт даёт `422 EMAIL_TAKEN`;
+    - удалённый аккаунт даёт `422 ACCOUNT_SOFT_DELETED` и предложение восстановить аккаунт.
+4. **Восстановление в течение 30 дней** (`auth.restore_grace_days`), через подтверждение владения почтой:
+    - `POST /auth/restore/request` (`throttle:3,10`) принимает email и всегда отвечает `200`, независимо от наличия аккаунта. Если удалённый аккаунт найден, генерируется `Str::random(64)`, в Redis кладётся `auth:restore:{sha256(token)}` → `user_id` с TTL 1800 секунд, письмо уходит через очередь (AUTH-5).
+    - `POST /auth/restore/confirm` забирает ключ атомарно через `GETDEL` (ссылка одноразовая), вызывает `$user->restore()` и возвращает `200`. Невалидный или истёкший токен даёт `INVALID_OR_EXPIRED_TOKEN`. Сессия при восстановлении не создаётся, пользователь идёт на `/login`.
+    - Frontend показывает модальное окно с маской email, собранной на клиенте, чтобы бэкенд не отдавал персональные данные. Даты удаления в ответе нет, UI говорит «аккаунт можно восстановить в течение 30 дней после удаления».
+5. **Физическое удаление по истечении срока.** Модель `User` использует `Prunable` (`prunable()` возвращает `onlyTrashed()` со `deleted_at` старше 30 дней), в scheduler стоит `Schedule::command('model:prune')->daily()`. Для моделей с `SoftDeletes` prune делает `forceDelete()`. Каскады схемы (`addresses`, `carts` → `cart_items`, `wishlists`) и `SET NULL` на `orders.user_id` отрабатывают на уровне БД. Заказы остаются как история со snapshot-полями. После этого email свободен, и регистрация идёт обычным путём без восстановления.
+6. **Удаление аккаунта** выставляет `deleted_at` и инвалидирует все сессии пользователя (AUTH-9).
 
-**Trade-off (Риски информационной безопасности):**
+**Почему (Приоритет UX и согласованности данных):**
 
-- Эндпоинт `POST /api/v1/auth/register` становится уязвимым к атакам перебора (User Enumeration). Злоумышленник может программно проверять списки email-адресов на предмет того, являются ли их владельцы клиентами нашего магазина.
+- **Продуктовый UX:** скрытие факта существования email (например, `200 OK` и скрытое письмо «вы уже зарегистрированы») усложняет флоу реального клиента. Пользователь должен сразу видеть ошибку, чтобы перейти к логину, исправить опечатку или восстановить аккаунт.
+- **Согласованность валидации и БД:** валидатор и `UNIQUE` смотрят на одни и те же строки. Это убирает рассинхрон «Laravel разрешил, MySQL запретил», который раньше превращался в `500 server.internal_error`.
+- **Защита от случайного удаления:** 30 дней дают понятное окно возврата. Бессрочное хранение удалённого аккаунта не нужно ни продукту, ни хранению персональных данных, поэтому срок ограничен.
+- **Без тупика:** пользователь, не желающий восстанавливать аккаунт, ждёт конца срока, после чего email освобождается автоматически. Отдельный выбор «Нет» и логика обнуления данных не нужны.
+- **Framework-native:** `Prunable`, `model:prune` и `SoftDeletes` входят в Laravel, кастомного cron и своих скриптов очистки нет.
+
+**Trade-off (Риски информационной безопасности и компромиссы):**
+
+- Эндпоинт `POST /api/v1/auth/register` уязвим к User Enumeration. Злоумышленник может проверять списки email на предмет клиентов магазина. Код `ACCOUNT_SOFT_DELETED` добавляет третий сигнал: он раскрывает, что email когда-то был зарегистрирован и затем удалён.
+- Пользователь, не желающий восстанавливать аккаунт, не может зарегистрироваться на этот email до конца 30 дней. Это осознанная цена за защиту от случайного удаления.
+- Redis-ключ восстановления делает Redis зависимостью этого флоу (как и регистрацию, AUTH-15).
+- После физического удаления аккаунта в snapshot-полях `orders` остаются персональные данные покупателя. Срок их хранения определяется требованиями к учёту заказов и в этом ADR не решается.
+- Вход через `POST /login` для soft-deleted аккаунта получает стандартную ошибку неверных учётных данных (`InvalidCredentialsException`). Отдельное предложение восстановления в этом сценарии не предусмотрено.
 
 **Смягчение рисков (Mitigation):**
 
-- **Агрессивный Rate Limiting:** На эндпоинт регистрации накладывается жесткий лимит запросов через Redis — `throttle:10,1` (максимум 10 попыток в минуту на один IP-адрес / сессию). Это делает брутфорс масштабных баз данных экономически и технически неэффективным для атакующего.
-- **Асимметричная защита доменов:** Уязвимость локализована исключительно на этапе регистрации. Эндпоинты сброса пароля (**AUTH-10**) при этом остаются полностью защищенными и возвращают универсальные generic-ответы.
+- **Агрессивный Rate Limiting:** `throttle:10,1` на `/register` через Redis (максимум 10 попыток в минуту на IP / сессию), `throttle:3,10` на `restore/request`. Это делает перебор больших баз экономически неэффективным.
+- **Нет enumeration на restore:** `restore/request` всегда отвечает `200`, независимо от наличия аккаунта.
+- **Асимметричная защита доменов:** уязвимость локализована на регистрации. Сброс пароля (AUTH-10) остаётся полностью маскированным.
+- **Pending registration не участвует:** незавершённая регистрация живёт только в Redis (AUTH-15) и `422` не вызывает. При повторной регистрации на тот же email побеждает последняя (AUTH-15).
 
-**Примечание:** С переходом на zero-DB-write registration (AUTH-17) семантика этого риска сузилась — `422` на `/register` теперь означает существующего активного `User`, а не просто незавершённую регистрацию. Сам факт enumeration-уязвимости остаётся, mitigation не меняется.
+**Сознательно отвергнуто:**
+
+- **`Rule::unique(...)->whereNull('deleted_at')`:** прячет удалённые аккаунты от валидации, но не от `UNIQUE`. Итог: `500` вместо штатного ответа.
+- **Анонимизация email при soft delete (`deleted_{id}_{email}`):** освобождает email, но разрушает возможность восстановления и требует отдельной логики для `phone`.
+- **Generated column `email_active` или composite unique `(email, deleted_at)`:** допускают вторую строку с тем же email, из-за чего `restore()` становится неоднозначным. Composite-индекс при этом ненадёжен из-за `NULL` в MySQL.
+- **Бессрочное восстановление:** хранит персональные данные без цели и оставляет пользователя без пути, если он не хочет возвращать аккаунт.
+- **Немедленный `forceDelete()` без восстановления:** валидный вариант, но он лишает пользователя защиты от случайного удаления.
+
+**Когда пересматривать (Триггеры для рефакторинга):**
+
+1. Юридические требования к хранению или удалению персональных данных изменят допустимый срок. Срок меняется конфигом.
+2. Восстановление окажется невостребованным. Тогда переход на немедленный `forceDelete()` сводится к удалению `restore/*` и кода `ACCOUNT_SOFT_DELETED`.
+3. Enumeration через `register` начнёт использоваться на практике. Тогда пересмотреть маскировку ответа вместе с UX регистрации.
 
 ---
 
@@ -362,54 +399,90 @@
 4. **Простота инвалидации после изменения данных:** Обновление профиля или смена role в БД подхватывается через `invalidateQueries` без необходимости вручную прокидывать свежие данные из каждого места, которое теоретически могло бы их вернуть.
 
 **Trade-off (Компромиссы):**
-* Один лишний HTTP round-trip на каждый `login`/`register` (~20–100ms в типичных условиях).
-* Бэкенд дважды выполняет сборку `UserResource` для одного логического события — не создаёт доп. нагрузки на БД (модель `User` уже в памяти из сессии), только на сериализацию.
+
+- Один лишний HTTP round-trip на каждый `login`/`register` (~20–100ms в типичных условиях).
+- Бэкенд дважды выполняет сборку `UserResource` для одного логического события — не создаёт доп. нагрузки на БД (модель `User` уже в памяти из сессии), только на сериализацию.
 
 **Когда пересматривать (Триггер для рефакторинга):**
 При росте нагрузки, где экономия одного round-trip на login/register становится измеримо значимой (например, высокочастотные повторные авторизации в тестах/интеграциях), можно перейти на `queryClient.setQueryData()` прямо из тела ответа `login`/`register`, оставив `useMeQuery` как fallback для случаев без свежего login-события. На текущем масштабе проекта такая оптимизация преждевременна.
 
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
+
 ---
 
 # V2 — Zero-DB-write Registration Architecture
 
-**Status:** Accepted  
-**Last updated:** 2026-11-19  
-**Related issue:** ISSUE-2 — Email Squatting  
+**Status:** Accepted
+**Last updated:** 2026-11-19
+**Related issue:** ISSUE-2 — Email Squatting
 **Scope:** Backend Registration, Email Verification, Redis, Authentication, Frontend Session Flow
 
 ---
@@ -506,15 +579,15 @@ Authenticated User
 
 ### 2.2. Поведение на каждом этапе
 
-| Этап | Действие | Результат |
-|---|---|---|
-| Registration | Валидация данных | Данные готовы к сохранению |
-| Pending registration | Запись в Redis | В MySQL ничего не создаётся |
-| Email notification | Отправка verification-письма | Пользователь получает ссылку |
-| Verification | Проверка Signed URL и Redis token | Подтверждение регистрации |
-| User creation | Создание записи в DB transaction | User сразу verified |
-| Session | Создание Sanctum session | Пользователь authenticated |
-| Frontend | Обновление `/me` | Получение актуального UserResource |
+| Этап                 | Действие                          | Результат                          |
+| -------------------- | --------------------------------- | ---------------------------------- |
+| Registration         | Валидация данных                  | Данные готовы к сохранению         |
+| Pending registration | Запись в Redis                    | В MySQL ничего не создаётся        |
+| Email notification   | Отправка verification-письма      | Пользователь получает ссылку       |
+| Verification         | Проверка Signed URL и Redis token | Подтверждение регистрации          |
+| User creation        | Создание записи в DB transaction  | User сразу verified                |
+| Session              | Создание Sanctum session          | Пользователь authenticated         |
+| Frontend             | Обновление `/me`                  | Получение актуального UserResource |
 
 ---
 
@@ -524,7 +597,7 @@ Authenticated User
 
 ### AUTH-13: Signed URL подписывает registration token, а не user_id
 
-**Status:** Accepted  
+**Status:** Accepted
 **Supersedes:** AUTH-1
 
 #### Decision
@@ -569,8 +642,8 @@ env('TRUSTED_PROXIES', '127.0.0.1')
 
 ### AUTH-14: Единый TTL для Signed URL и pending registration — 20 минут
 
-**Status:** Accepted  
-**Supersedes:** AUTH-3  
+**Status:** Accepted
+**Supersedes:** AUTH-3
 **Last revised:** 2026-11-19
 
 #### Decision
@@ -623,8 +696,8 @@ Password reset имеет собственный lifecycle и TTL.
 
 ### AUTH-15: Zero-DB-write pending registration
 
-**Status:** Accepted  
-**Supersedes:** AUTH-4  
+**Status:** Accepted
+**Supersedes:** AUTH-4
 **Last revised:** 2026-11-19
 
 #### Decision
@@ -823,7 +896,7 @@ Redis является обязательной зависимостью рег�
 
 ### AUTH-16: Sequential verification and welcome emails
 
-**Status:** Accepted  
+**Status:** Accepted
 **Supersedes:** AUTH-7
 
 #### Decision
@@ -892,7 +965,7 @@ Create session
 
 ### AUTH-17: Guest-first browsing and granular middleware
 
-**Status:** Accepted  
+**Status:** Accepted
 **Supersedes:** AUTH-8
 
 #### Decision
@@ -915,15 +988,15 @@ Wishlist хранится на клиенте в `localStorage` и не треб
 
 #### API middleware matrix
 
-| Route group | Endpoints | Access | `auth:sanctum` | `verified` |
-|---|---|---|---|---|
-| Public Catalog | `GET /products`, `/categories` | Guest + Account | No | No |
-| Wishlist | `localStorage` | Guest | No | No |
-| Registration & Verify | `/register`, `/verify`, `/resend` | Guest | No | No |
-| Login | `/login` | Guest | No | No |
-| Session & Profile | `/me`, `/logout`, `/profile/edit` | Account | Yes | No* |
-| Cart Operations | `/cart` | Account | Yes | No* |
-| Checkout & Financials | `/checkout`, `/orders`, `/payments` | Account | Yes | Yes |
+| Route group           | Endpoints                           | Access          | `auth:sanctum` | `verified` |
+| --------------------- | ----------------------------------- | --------------- | -------------- | ---------- |
+| Public Catalog        | `GET /products`, `/categories`      | Guest + Account | No             | No         |
+| Wishlist              | `localStorage`                      | Guest           | No             | No         |
+| Registration & Verify | `/register`, `/verify`, `/resend`   | Guest           | No             | No         |
+| Login                 | `/login`                            | Guest           | No             | No         |
+| Session & Profile     | `/me`, `/logout`, `/profile/edit`   | Account         | Yes            | No\*       |
+| Cart Operations       | `/cart`                             | Account         | Yes            | No\*       |
+| Checkout & Financials | `/checkout`, `/orders`, `/payments` | Account         | Yes            | Yes        |
 
 #### Middleware explanation
 
@@ -978,8 +1051,8 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### AUTH-18: Session state through `/me`
 
-**Status:** Accepted  
-**Supersedes:** AUTH-12  
+**Status:** Accepted
+**Supersedes:** AUTH-12
 **Last revised:** 2026-11-19
 
 #### Decision
@@ -1008,7 +1081,7 @@ Response:
 
 ```json
 {
-  "message": "Please check your email to verify your account."
+    "message": "Please check your email to verify your account."
 }
 ```
 
@@ -1024,7 +1097,7 @@ HTTP status:
 
 ```ts
 {
-  message: string;
+    message: string;
 }
 ```
 
@@ -1121,13 +1194,13 @@ GET-запрос на frontend-страницу сам по себе не дол
 
 #### Error handling
 
-| Scenario | Backend response | Frontend behavior |
-|---|---|---|
-| Successful verification | Success | Invalidate `/me` |
-| Expired link | `410 Gone` | Предложить вернуться к регистрации |
-| Already used link | `410 Gone` | Предложить вернуться к регистрации |
-| Resend cooldown | Rate limit response | Показать таймер ожидания |
-| Registration accepted | `202 Accepted` | Показать pending verification |
+| Scenario                | Backend response    | Frontend behavior                  |
+| ----------------------- | ------------------- | ---------------------------------- |
+| Successful verification | Success             | Invalidate `/me`                   |
+| Expired link            | `410 Gone`          | Предложить вернуться к регистрации |
+| Already used link       | `410 Gone`          | Предложить вернуться к регистрации |
+| Resend cooldown         | Rate limit response | Показать таймер ожидания           |
+| Registration accepted   | `202 Accepted`      | Показать pending verification      |
 
 #### Why `/me` remains the source of truth
 
@@ -1149,8 +1222,8 @@ GET-запрос на frontend-страницу сам по себе не дол
 
 ### 4.1. Key lifecycle
 
-| Key | Purpose | TTL |
-|---|---|---|
+| Key                               | Purpose                   | TTL        |
+| --------------------------------- | ------------------------- | ---------- |
 | `registration:{sha256(rawToken)}` | Pending registration data | 20 minutes |
 | `registration:email:{email_hash}` | Resend and cooldown index | 20 minutes |
 
@@ -1181,20 +1254,20 @@ Email index используется только для поиска pending re
 
 ## 5. Security and Accepted Risks
 
-| Risk | Mitigation / Decision |
-|---|---|
-| Email squatting / pre-hijacking | User не создаётся до verification |
-| Replay attack | Atomic `GETDEL` |
-| Token leakage through Redis dump | Redis stores token hash only |
-| Concurrent verification | `GETDEL` гарантирует получение данных только одним запросом |
-| Registration collision | Last registration wins |
-| Email bombing | IP rate limit + email hash cooldown |
-| Fake registration | Verification email required |
-| SMTP traffic from abandoned registrations | Welcome email отправляется только после verification |
-| Redis outage | Registration fails; User не создаётся |
-| MySQL failure after GETDEL | Пользователь проходит регистрацию заново |
-| Safe Links / email scanners | Frontend GET page + explicit POST verification |
-| User enumeration | Нейтральные ответы в рамках AUTH-11 |
+| Risk                                      | Mitigation / Decision                                       |
+| ----------------------------------------- | ----------------------------------------------------------- |
+| Email squatting / pre-hijacking           | User не создаётся до verification                           |
+| Replay attack                             | Atomic `GETDEL`                                             |
+| Token leakage through Redis dump          | Redis stores token hash only                                |
+| Concurrent verification                   | `GETDEL` гарантирует получение данных только одним запросом |
+| Registration collision                    | Last registration wins                                      |
+| Email bombing                             | IP rate limit + email hash cooldown                         |
+| Fake registration                         | Verification email required                                 |
+| SMTP traffic from abandoned registrations | Welcome email отправляется только после verification        |
+| Redis outage                              | Registration fails; User не создаётся                       |
+| MySQL failure after GETDEL                | Пользователь проходит регистрацию заново                    |
+| Safe Links / email scanners               | Frontend GET page + explicit POST verification              |
+| User enumeration                          | Нейтральные ответы в рамках AUTH-11                         |
 
 ### 5.1. Logging requirements
 
@@ -1217,18 +1290,18 @@ Email index используется только для поиска pending re
 
 ## 6. Responsibility Boundaries
 
-| Component | Responsibility |
-|---|---|
-| `AuthService` | Register, login, logout |
-| `EmailVerificationController` | Verification flow |
-| Pending Registration | Временное хранение данных в Redis |
-| Redis | Pending registration lifecycle |
-| MySQL | Хранение подтверждённых пользователей |
-| `VerifyEmailNotification` | Отправка verification email |
-| `WelcomeNotification` | Отправка welcome email после verification |
-| Sanctum | Session authentication |
-| `/me` | Источник истины для authenticated user |
-| TanStack Query | Frontend server state |
+| Component                     | Responsibility                            |
+| ----------------------------- | ----------------------------------------- |
+| `AuthService`                 | Register, login, logout                   |
+| `EmailVerificationController` | Verification flow                         |
+| Pending Registration          | Временное хранение данных в Redis         |
+| Redis                         | Pending registration lifecycle            |
+| MySQL                         | Хранение подтверждённых пользователей     |
+| `VerifyEmailNotification`     | Отправка verification email               |
+| `WelcomeNotification`         | Отправка welcome email после verification |
+| Sanctum                       | Session authentication                    |
+| `/me`                         | Источник истины для authenticated user    |
+| TanStack Query                | Frontend server state                     |
 
 ### Important boundaries
 
@@ -1253,15 +1326,9 @@ Email index используется только для поиска pending re
 
 ### ISSUE-1 — Account Restoration
 
-Soft-delete и восстановление аккаунтов относятся только к существующим подтверждённым пользователям.
+**Status:** Resolved (2026-11-20, уточнено 2026-12-12). Решение: AUTH-11.
 
-Pending registration в Redis не участвует в этом процессе.
-
-Отдельно необходимо формализовать решение по уникальности email при soft-delete:
-
-- Generated column для `email_active` рассматривается как выбранное направление.
-- Anonymization не выбрана из-за конфликта с будущим восстановлением через `withTrashed()`.
-- Формальный AUTH для этого решения ещё не создан.
+Soft-delete и восстановление относятся только к уже существующим подтверждённым пользователям. Восстановление возможно в течение 30 дней после удаления, затем аккаунт удаляется физически, и email освобождается. `UNIQUE` на `users.email` не меняется. Pending registration в Redis в этом процессе не участвует.
 
 ### AUTH-11 — User Enumeration and Rate Limiting
 
@@ -1332,14 +1399,14 @@ AUTH-11 остаётся связанным решением для нейтра
 
 ## 9. Decision Summary
 
-| AUTH | Decision | Status |
-|---|---|---|
-| AUTH-13 | Signed URL подписывает registration token | Accepted |
-| AUTH-14 | TTL 20 минут, resend cooldown 60 секунд | Accepted |
+| AUTH    | Decision                                                                        | Status   |
+| ------- | ------------------------------------------------------------------------------- | -------- |
+| AUTH-13 | Signed URL подписывает registration token                                       | Accepted |
+| AUTH-14 | TTL 20 минут, resend cooldown 60 секунд                                         | Accepted |
 | AUTH-15 | Zero-DB-write registration, Redis pending state, GETDEL, last registration wins | Accepted |
-| AUTH-16 | Sequential verification and welcome emails | Accepted |
-| AUTH-17 | Guest-first browsing, granular middleware | Accepted |
-| AUTH-18 | `/me` — единственный источник истины для User state | Accepted |
+| AUTH-16 | Sequential verification and welcome emails                                      | Accepted |
+| AUTH-17 | Guest-first browsing, granular middleware                                       | Accepted |
+| AUTH-18 | `/me` — единственный источник истины для User state                             | Accepted |
 
 **Итоговая архитектура:** до подтверждения email регистрация существует только в Redis. После успешной verification данные атомарно извлекаются из Redis, User создаётся в MySQL как verified, затем отправляется WelcomeNotification и создаётся Sanctum session.
 
@@ -1353,33 +1420,33 @@ AUTH-11 остаётся связанным решением для нейтра
 
 > Revised: 2026-11-19 — согласована с AUTH-5, AUTH-14 (20 минут), AUTH-15, AUTH-18.
 
-| Риск | Уровень | Смягчение | Статус |
-| --- | --- | --- | --- |
-| Signed params в query string фронта | Medium | `router.replace` после verification + `Referrer-Policy` на фронте | Accepted |
-| Автоверификация роботами (Safe Links) | Medium | Next.js перехватывает входящий `GET` и отправляет явный `POST` на backend (AUTH-2) | Accepted |
-| Replay и двойной клик по ссылке (race при verification) | Low | Атомарный `GETDEL` по `sha256(rawToken)`: второй запрос получает `null`. Осознанно *delete before commit* вместо *delete after commit* (AUTH-15): при падении MySQL после `GETDEL` пользователь регистрируется заново. `UNIQUE` на `users.email` — финальный барьер, ловим `UniqueConstraintViolationException`. Индекс `registration:email:{email_hash}` удаляется после commit, висячий индекс безвреден (истина в основном ключе) | Accepted |
-| Redis недоступен или вытесняет ключи | Medium | Redis в critical path регистрации. AOF `appendfsync everysec`, `maxmemory-policy noeviction`. При заполнении памяти `/register` отвечает `5xx`: нужен мониторинг `used_memory` и алерт | Accepted |
-| Pending registration содержит hashed password в Redis | Medium | Только `Hash::make()`, TTL 20 минут. В payload задания очереди пароль не попадает, тело запросов и query verification не логируются | Accepted |
-| `rawToken` в очереди и `failed_jobs` | Low | В задании только `email`, `rawToken`, время истечения. `queue:prune-failed` по расписанию. После TTL токен бесполезен | Accepted |
-| Письмо не доставлено после `202 Accepted` | Low | `ShouldQueue`, `$tries = 3`, `$backoff = [10, 30]`, мониторинг `failed_jobs`, кнопка resend с cooldown 60 секунд (AUTH-5, AUTH-14, AUTH-18) | Accepted |
-| Email bombing чужого ящика | Medium | `RateLimiter` по IP + cooldown по `email_hash` (`registration:email:{email_hash}` как единый формат ключа) | Accepted |
-| Pre-hijacking: регистрация на чужой email | Low | В письме явная фраза «Если вы не регистрировались, проигнорируйте это письмо». Повторная регистрация или resend перевыпускает токен, старый удаляется (последняя регистрация побеждает). Лимиты из строки про email bombing | Accepted |
-| Нет истории незавершённых регистраций в MySQL | Low | Сознательный отказ ради чистоты `users` и отсутствия cleanup-джобов. Воронка собирается через обезличенные метрики | Accepted |
-| Нет `user_id` до верификации | Low | До подтверждения аккаунта нет: wishlist и гостевое состояние живут на клиенте (AUTH-17) | Accepted |
+| Риск                                                    | Уровень | Смягчение                                                                                                                                                                                                                                                                                                                                                                                                                            | Статус   |
+| ------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| Signed params в query string фронта                     | Medium  | `router.replace` после verification + `Referrer-Policy` на фронте                                                                                                                                                                                                                                                                                                                                                                    | Accepted |
+| Автоверификация роботами (Safe Links)                   | Medium  | Next.js перехватывает входящий `GET` и отправляет явный `POST` на backend (AUTH-2)                                                                                                                                                                                                                                                                                                                                                   | Accepted |
+| Replay и двойной клик по ссылке (race при verification) | Low     | Атомарный `GETDEL` по `sha256(rawToken)`: второй запрос получает `null`. Осознанно _delete before commit_ вместо _delete after commit_ (AUTH-15): при падении MySQL после `GETDEL` пользователь регистрируется заново. `UNIQUE` на `users.email` — финальный барьер, ловим `UniqueConstraintViolationException`. Индекс `registration:email:{email_hash}` удаляется после commit, висячий индекс безвреден (истина в основном ключе) | Accepted |
+| Redis недоступен или вытесняет ключи                    | Medium  | Redis в critical path регистрации. AOF `appendfsync everysec`, `maxmemory-policy noeviction`. При заполнении памяти `/register` отвечает `5xx`: нужен мониторинг `used_memory` и алерт                                                                                                                                                                                                                                               | Accepted |
+| Pending registration содержит hashed password в Redis   | Medium  | Только `Hash::make()`, TTL 20 минут. В payload задания очереди пароль не попадает, тело запросов и query verification не логируются                                                                                                                                                                                                                                                                                                  | Accepted |
+| `rawToken` в очереди и `failed_jobs`                    | Low     | В задании только `email`, `rawToken`, время истечения. `queue:prune-failed` по расписанию. После TTL токен бесполезен                                                                                                                                                                                                                                                                                                                | Accepted |
+| Письмо не доставлено после `202 Accepted`               | Low     | `ShouldQueue`, `$tries = 3`, `$backoff = [10, 30]`, мониторинг `failed_jobs`, кнопка resend с cooldown 60 секунд (AUTH-5, AUTH-14, AUTH-18)                                                                                                                                                                                                                                                                                          | Accepted |
+| Email bombing чужого ящика                              | Medium  | `RateLimiter` по IP + cooldown по `email_hash` (`registration:email:{email_hash}` как единый формат ключа)                                                                                                                                                                                                                                                                                                                           | Accepted |
+| Pre-hijacking: регистрация на чужой email               | Low     | В письме явная фраза «Если вы не регистрировались, проигнорируйте это письмо». Повторная регистрация или resend перевыпускает токен, старый удаляется (последняя регистрация побеждает). Лимиты из строки про email bombing                                                                                                                                                                                                          | Accepted |
+| Нет истории незавершённых регистраций в MySQL           | Low     | Сознательный отказ ради чистоты `users` и отсутствия cleanup-джобов. Воронка собирается через обезличенные метрики                                                                                                                                                                                                                                                                                                                   | Accepted |
+| Нет `user_id` до верификации                            | Low     | До подтверждения аккаунта нет: wishlist и гостевое состояние живут на клиенте (AUTH-17)                                                                                                                                                                                                                                                                                                                                              | Accepted |
 
 ---
 
 ## Backlog — задачи на следующие этапы
 
-| Задача / Фича | Триггер для реализации / Архитектурный смысл |
-| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Внедрение middleware `verified`** | Старт разработки эндпоинтов оформления заказа (`checkout`) и платежей (`orders/payments`). Защищает бизнес от фейковых заказов. |
-| **Очистка истории браузера через `router.replace`** | Реализация UI-компонентов авторизации на фронтенде Next.js. Предотвращает баг, когда кнопка "Назад" возвращает юзера на форму логина после авторизации. |
-| **Настройка заголовков `Referrer-Policy`** | Конфигурация безопасности (Security Headers) на стороне фронтенда (Vercel/Nginx) для предотвращения утечки токенов верификации в сторонние метрики. |
-| **i18n (Локализация) для email-нотификаций** | Выход интернет-магазина на международный рынок / добавление мультиязычности на фронтенде Next.js. |
-| **Социальный логин (OAuth2 — Google)** | Интеграция **Laravel Socialite**. Потребуется при переходе к этапу оптимизации конверсии корзины, чтобы упростить регистрацию пользователей "в один клик". |
-| **Механизм «Запомнить меня» (Remember Me)** | Передача чекбокса `remember` через `LoginDTO` в сессионный гард Laravel. Потребуется для улучшения UX на фронтенде, чтобы сессия пользователя в Redis не протухала при закрытии вкладки браузера. |
-| **Лог активности и сессий (Security Audit Log)** | Создание таблицы `user_activities` (`ip`, `user_agent`, `logged_at`). Критично для безопасности e-commerce, позволит в будущем выводить список активных сессий в ЛК пользователя и внедрить метод `Auth::logoutOtherDevices()`. |
+| Задача / Фича                                       | Триггер для реализации / Архитектурный смысл                                                                                                                                                                                    |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Внедрение middleware `verified`**                 | Старт разработки эндпоинтов оформления заказа (`checkout`) и платежей (`orders/payments`). Защищает бизнес от фейковых заказов.                                                                                                 |
+| **Очистка истории браузера через `router.replace`** | Реализация UI-компонентов авторизации на фронтенде Next.js. Предотвращает баг, когда кнопка "Назад" возвращает юзера на форму логина после авторизации.                                                                         |
+| **Настройка заголовков `Referrer-Policy`**          | Конфигурация безопасности (Security Headers) на стороне фронтенда (Vercel/Nginx) для предотвращения утечки токенов верификации в сторонние метрики.                                                                             |
+| **i18n (Локализация) для email-нотификаций**        | Выход интернет-магазина на международный рынок / добавление мультиязычности на фронтенде Next.js.                                                                                                                               |
+| **Социальный логин (OAuth2 — Google)**              | Интеграция **Laravel Socialite**. Потребуется при переходе к этапу оптимизации конверсии корзины, чтобы упростить регистрацию пользователей "в один клик".                                                                      |
+| **Механизм «Запомнить меня» (Remember Me)**         | Передача чекбокса `remember` через `LoginDTO` в сессионный гард Laravel. Потребуется для улучшения UX на фронтенде, чтобы сессия пользователя в Redis не протухала при закрытии вкладки браузера.                               |
+| **Лог активности и сессий (Security Audit Log)**    | Создание таблицы `user_activities` (`ip`, `user_agent`, `logged_at`). Критично для безопасности e-commerce, позволит в будущем выводить список активных сессий в ЛК пользователя и внедрить метод `Auth::logoutOtherDevices()`. |
 
 ---
 
