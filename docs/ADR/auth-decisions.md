@@ -17,7 +17,9 @@
 
 ### AUTH-0: Выбор SPA Cookie-based (Stateful) авторизации через Laravel Sanctum
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Partial — stateful Sanctum/CORS настроены; Redis-backed session behavior из этого решения не подтверждён для всех окружений.
 
 **Контекст:**
 При проектировании авторизации для decoupled-архитектуры (Фронтенд на Next.js и Бэкенд на Laravel API) на продакшене (VPS) используется топология единого базового домена с поддоменами:
@@ -79,7 +81,9 @@
 
 ### AUTH-2: POST-only endpoint для верификации email
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Реализовано для текущего потока проверки на основе пользователей; это не означает, что целевой поток на основе токенов завершен.
 
 **Выбрали:** Использование метода `POST /api/v1/auth/email/verify` вместо классического `GET`.
 
@@ -156,7 +160,11 @@
 
 ### AUTH-5: Синхронная отправка email-уведомлений на этапе MVP / Разработки
 
-**Status:** Accepted (Revised 2026-11-19: сработал триггер возврата очередей, см. блок Revised ниже)
+**Decision:** Revised: уведомления должны идти через очередь.
+
+**Implementation:** Partial — notifications используют `ShouldQueue`; фактический queue driver зависит от окружения, а retry/backoff и pruning не совпадают с решением.
+
+**Историческое решение (пересмотрено 2026-11-19):** первоначально уведомления планировались синхронными. Приведённые ниже причины и trade-offs описывают исходный выбор; текущим решением является блок `Revised` ниже.
 
 **Выбрали:** Не использовать `ShouldQueue` в кастомных уведомлениях и выполнять отправку email синхронно (в рамках HTTP-запроса).
 
@@ -276,7 +284,9 @@
 
 ### AUTH-9: Инвалидация сессий на всех устройствах при смене пароля
 
-**Status:** Accepted
+**Decision:** Accepted для database session driver.
+
+**Implementation:** Partial — SQL sessions удаляются; Docker-конфигурация использует Redis sessions, для которой этот механизм не подтверждён.
 
 **Выбрали:** Прямое удаление записей через `DB::table('sessions')->where('user_id', $user->id)->delete()` при сбросе пароля или бане пользователя.
 
@@ -320,7 +330,9 @@
 
 ### AUTH-11: Допущение User Enumeration на регистрации и восстановление soft-deleted аккаунта в течение 30 дней
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Pending — уникальность email валидируется, но restore flow, его маршруты и pruning отсутствуют.
 **Last revised:** 2026-12-12
 
 **Контекст:**
@@ -414,74 +426,12 @@
 
 ---
 
----
+## Архитектурная миграция регистрации: Zero-DB-write
 
----
+**Decision:** Zero-DB-write выбран как целевое направление миграции.
 
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
----
-
-# V2 — Zero-DB-write Registration Architecture
-
-**Status:** Accepted
-**Last updated:** 2026-11-19
+**Implementation:** In progress / incomplete; текущий рабочий поток всё ещё создаёт `User` до verification.
+**Last updated:** 2026-12-12
 **Related issue:** ISSUE-2 — Email Squatting
 **Scope:** Backend Registration, Email Verification, Redis, Authentication, Frontend Session Flow
 
@@ -489,17 +439,17 @@
 
 ## 1. Overview
 
-Этот документ описывает обновлённую архитектуру регистрации и подтверждения email (V2), принятую в результате пересмотра, вызванного ISSUE-2.
+Этот раздел фиксирует эволюцию архитектуры регистрации после обнаружения ISSUE-2. Это не отдельная версия приложения: целевой поток постепенно заменит текущую реализацию после реализации и проверки его этапов. Упоминания «v1» выше — исторический контекст решений, а не требование поддерживать параллельные папки или реализации.
 
 ### 1.1. Проблема исходной архитектуры
 
-В V1 `POST /register` немедленно создавал `User` в MySQL, после чего отправлялось письмо для подтверждения email.
+Текущий поток `POST /register` создаёт `User` в MySQL до подтверждения email, после чего отправляется письмо для верификации.
 
 Это позволяло любому человеку зарегистрироваться с чужим email-адресом без доступа к почтовому ящику. Поскольку `users.email` защищён `UNIQUE`-индексом, такая регистрация фактически резервировала чужой адрес до подтверждения или удаления записи.
 
 ### 1.2. Новое архитектурное решение
 
-V2 использует **Zero-DB-write Registration**:
+Целевая архитектура использует **Zero-DB-write Registration**:
 
 - `POST /register` не создаёт `User` в MySQL.
 - Данные незавершённой регистрации временно хранятся в Redis.
@@ -593,11 +543,13 @@ Authenticated User
 
 ## 3. Architecture Decisions
 
-Каждое решение ниже supersedes соответствующую запись V1. Исторические формулировки и отменённые варианты не являются частью актуального контракта.
+Решения ниже развивают или заменяют соответствующие более ранние решения. Исторические формулировки объясняют эволюцию, но не требуют параллельно поддерживать старый поток.
 
 ### AUTH-13: Signed URL подписывает registration token, а не user_id
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Partial — proxy trust ограничен конфигурацией, но verification URL всё ещё использует `id`/`hash`.
 **Supersedes:** AUTH-1
 
 #### Decision
@@ -642,7 +594,9 @@ env('TRUSTED_PROXIES', '127.0.0.1')
 
 ### AUTH-14: Единый TTL для Signed URL и pending registration — 20 минут
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Pending — setting существует, но текущая ссылка использует 60 минут, а работающий pending store отсутствует.
 **Supersedes:** AUTH-3
 **Last revised:** 2026-11-19
 
@@ -696,7 +650,9 @@ Password reset имеет собственный lifecycle и TTL.
 
 ### AUTH-15: Zero-DB-write pending registration
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Pending — регистрация по-прежнему создаёт `User`; Redis store пуст и action не подключён к маршрутам.
 **Supersedes:** AUTH-4
 **Last revised:** 2026-11-19
 
@@ -896,7 +852,9 @@ Redis является обязательной зависимостью рег�
 
 ### AUTH-16: Sequential verification and welcome emails
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Partial — есть незадействованный action, отправляющий Welcome после создания пользователя; активный `Registered` listener отправляет Welcome при регистрации.
 **Supersedes:** AUTH-7
 
 #### Decision
@@ -965,7 +923,9 @@ Create session
 
 ### AUTH-17: Guest-first browsing and granular middleware
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Partial / not fully verifiable — нужные catalog/checkout routes отсутствуют в backend workspace; frontend-поведение здесь проверить нельзя.
 **Supersedes:** AUTH-8
 
 #### Decision
@@ -1051,7 +1011,9 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### AUTH-18: Session state through `/me`
 
-**Status:** Accepted
+**Decision:** Accepted.
+
+**Implementation:** Partial — `/me` реализован, но register/login пока возвращают `UserResource`, а verification не создаёт сессию; frontend-поведение не проверено.
 **Supersedes:** AUTH-12
 **Last revised:** 2026-11-19
 
@@ -1119,17 +1081,17 @@ HTTP status:
 INITIAL APP LOAD
       |
       v
-GET /me
+   GET /me
       |
       |-- 401 → Guest
       |
       |-- 200 → Authenticated User
 
 
-LOGIN
+    LOGIN
       |
       v
-POST /login
+ POST /login
       |
       v
 Sanctum session
@@ -1141,7 +1103,7 @@ Invalidate / refetch /me
 Authenticated User
 
 
-REGISTER
+  REGISTER
       |
       v
 POST /register
@@ -1202,7 +1164,7 @@ GET-запрос на frontend-страницу сам по себе не дол
 | Resend cooldown         | Rate limit response | Показать таймер ожидания           |
 | Registration accepted   | `202 Accepted`      | Показать pending verification      |
 
-#### Why `/me` remains the source of truth
+#### Почему `/me` остается источником истины
 
 - Сохраняется консистентность состояния между вкладками.
 - Повторные визиты корректно восстанавливают session state.
@@ -1220,7 +1182,7 @@ GET-запрос на frontend-страницу сам по себе не дол
 
 ## 4. Redis Lifecycle and Security
 
-### 4.1. Key lifecycle
+#### 4.1. Key lifecycle
 
 | Key                               | Purpose                   | TTL        |
 | --------------------------------- | ------------------------- | ---------- |
@@ -1326,7 +1288,9 @@ Email index используется только для поиска pending re
 
 ### ISSUE-1 — Account Restoration
 
-**Status:** Resolved (2026-11-20, уточнено 2026-12-12). Решение: AUTH-11.
+**Decision:** Accepted in AUTH-11.
+
+**Implementation:** Pending - restore маршруты, token flow and pruning отсутствуют в кодовой базе по состоянию на 2026-12-12.
 
 Soft-delete и восстановление относятся только к уже существующим подтверждённым пользователям. Восстановление возможно в течение 30 дней после удаления, затем аккаунт удаляется физически, и email освобождается. `UNIQUE` на `users.email` не меняется. Pending registration в Redis в этом процессе не участвует.
 
@@ -1344,7 +1308,7 @@ AUTH-11 остаётся связанным решением для нейтра
 
 ## 8. Implementation Checklist
 
-Следующий список описывает практическую последовательность реализации V2.
+Следующий список описывает практическую последовательность архитектурной миграции регистрации.
 
 ### Backend
 
@@ -1399,16 +1363,16 @@ AUTH-11 остаётся связанным решением для нейтра
 
 ## 9. Decision Summary
 
-| AUTH    | Decision                                                                        | Status   |
-| ------- | ------------------------------------------------------------------------------- | -------- |
-| AUTH-13 | Signed URL подписывает registration token                                       | Accepted |
-| AUTH-14 | TTL 20 минут, resend cooldown 60 секунд                                         | Accepted |
-| AUTH-15 | Zero-DB-write registration, Redis pending state, GETDEL, last registration wins | Accepted |
-| AUTH-16 | Sequential verification and welcome emails                                      | Accepted |
-| AUTH-17 | Guest-first browsing, granular middleware                                       | Accepted |
-| AUTH-18 | `/me` — единственный источник истины для User state                             | Accepted |
+| AUTH    | Решение                                                                         | Решение принято | Реализация по коду              |
+| ------- | ------------------------------------------------------------------------------- | --------------- | ------------------------------- |
+| AUTH-13 | Signed URL подписывает registration token                                       | Да              | Частично                        |
+| AUTH-14 | TTL 20 минут, resend cooldown 60 секунд                                         | Да              | Не реализовано                  |
+| AUTH-15 | Zero-DB-write registration, Redis pending state, GETDEL, last registration wins | Да              | Не реализовано                  |
+| AUTH-16 | Последовательные verification и welcome письма                                  | Да              | Частично                        |
+| AUTH-17 | Guest-first browsing, granular middleware                                       | Да              | Частично / frontend не проверен |
+| AUTH-18 | `/me` — единственный источник истины для User state                             | Да              | Частично / frontend не проверен |
 
-**Итоговая архитектура:** до подтверждения email регистрация существует только в Redis. После успешной verification данные атомарно извлекаются из Redis, User создаётся в MySQL как verified, затем отправляется WelcomeNotification и создаётся Sanctum session.
+**Целевое состояние после миграции:** до подтверждения email регистрация существует только в Redis. После успешной verification данные атомарно извлекаются из Redis, User создаётся в MySQL как verified, затем отправляется WelcomeNotification и создаётся Sanctum session. Это описание целевого поведения, а не утверждение, что весь поток уже реализован.
 
 Это устраняет корневую причину ISSUE-2, не создавая временных или неподтверждённых User-записей в MySQL.
 
@@ -1416,9 +1380,9 @@ AUTH-11 остаётся связанным решением для нейтра
 
 ## Known / Accepted Risks (Принятые риски)
 
-> Таблица отражает текущую архитектуру.
+> Таблица фиксирует риски целевой архитектуры после миграции; она не означает, что перечисленные механизмы уже реализованы.
 
-> Revised: 2026-11-19 — согласована с AUTH-5, AUTH-14 (20 минут), AUTH-15, AUTH-18.
+> Последняя сверка статусов реализации: 2026-12-12.
 
 | Риск                                                    | Уровень | Смягчение                                                                                                                                                                                                                                                                                                                                                                                                                            | Статус   |
 | ------------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
@@ -1450,4 +1414,4 @@ AUTH-11 остаётся связанным решением для нейтра
 
 ---
 
-_Last updated: 2026-11-19_
+_Last updated: 2026-12-12_
