@@ -19,7 +19,7 @@
 
 **Decision:** Accepted.
 
-**Implementation:** Partial — stateful Sanctum/CORS настроены; Redis-backed session behavior из этого решения не подтверждён для всех окружений.
+**Implementation:** Partial — stateful Sanctum/CORS настроены; в `config/session.php` убран строковый fallback `'null'` для `SESSION_CONNECTION`; для Docker заданы `SESSION_DRIVER=redis` и `SESSION_CONNECTION=sessions`. Работа сессий в Redis ещё не проверена на запущенном стеке.
 
 **Контекст:**
 При проектировании авторизации для decoupled-архитектуры (Фронтенд на Next.js и Бэкенд на Laravel API) на продакшене (VPS) используется топология единого базового домена с поддоменами:
@@ -51,7 +51,7 @@
 
 - `config/cors.php`: `supports_credentials => true` (разрешает браузеру передавать куки в CORS-запросах).
 - `config/cors.php`: `allowed_origins => [env('FRONTEND_URL')]` (строгое ограничение доверенного домена Next.js).
-- `.env`: `SANCTUM_STATEFUL_DOMAINS=yourshop.com,api.yourshop.com` (список доменов, для которых Sanctum активирует сессионную проверку).
+- `.env`: `SESSION_DRIVER=redis`, `SESSION_CONNECTION=sessions` (имя должно совпадать с Redis-подключением в `config/database.php`).
 
 ---
 
