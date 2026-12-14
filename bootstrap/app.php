@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\TrustProxies;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -26,7 +27,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ])
 
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: config('app.trusted_proxies'));
+        // We replace the standard TrustProxies with our class from App\Http\Middleware
+        $middleware->replace(
+            \Illuminate\Http\Middleware\TrustProxies::class,
+            TrustProxies::class,
+        );
 
         $middleware->api(prepend: [
             EnsureFrontendRequestsAreStateful::class,

@@ -547,9 +547,10 @@ Authenticated User
 
 ### AUTH-13: Signed URL подписывает registration token, а не user_id
 
-**Decision:** Accepted as the target migration contract; details may be refined before coding.
+**Decision:** Принят в качестве целевого миграционного контракта; детали могут быть уточнены перед кодированием.
 
-**Implementation:** Partial — proxy trust ограничен конфигурацией, но verification URL всё ещё использует `id`/`hash`.
+**Implementation:** Partial — trusted proxies читаются из `config/trustproxies.php` во время выполнения (работает с `config:cache`), но verification URL всё ещё использует `id`/`hash`.
+
 **Supersedes:** AUTH-1
 
 #### Decision
@@ -570,13 +571,25 @@ Redis отвечает за существование и состояние pen
 
 #### Proxy configuration
 
-`trustProxies` сужен с `at: '*'` до:
+`trustProxies` сужен с `at: '*'`. Значение читается в `config/trustproxies.php`, а не через `env()` в `bootstrap/app.php`, потому что после `config:cache` `env()` вне `config/` возвращает дефолт.
 
-```php
-env('TRUSTED_PROXIES', '127.0.0.1')
+Где что живёт:
+
+| Место | Значение | Зачем |
+| --- | --- | --- |
+| `config/trustproxies.php` (дефолт) | `127.0.0.1` | Безопасный дефолт: если переменную забыли задать, чужим `X-Forwarded-*` не верим |
+| `.env.docker` | `172.16.0.0/12` | Диапазон, из которого Docker выдаёт адреса контейнерам; в нём живёт Nginx |
+| `.env` на VPS | IP или подсеть прокси, который напрямую обращается к PHP-FPM | Задаётся при деплое |
+
+Дефолт в `config/` никогда не подгоняется под конкретное окружение: значения окружения живут только в `.env.*`.
+
+Если подсеть Docker на другой машине (например, MacBook) окажется вне `172.16.0.0/12`, подписанные ссылки дадут `403 Invalid Signature`. Проверка:
+
+```bash
+docker network inspect <имя_сети> | grep Subnet
 ```
 
-Это более безопасный дефолт, который не доверяет всем прокси подряд.
+Мало указать прокси в `TRUSTED_PROXIES`. Если Nginx стоит на границе с интернетом, он должен сам передавать и перезаписывать `X-Forwarded-For`, `X-Forwarded-Proto` и `X-Forwarded-Host` (`proxy_set_header ...`), а не пересылать то, что прислал клиент.
 
 #### Security requirements
 
