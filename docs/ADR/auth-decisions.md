@@ -1,7 +1,7 @@
 # Architectural Decision Record — Auth Module
 
 > Covers: Registration, Email Verification, Password Reset, Session Management
-> Stack: Laravel 12, Sanctum SPA, MySQL, Redis
+> Stack: Laravel 13, Sanctum SPA, MySQL, Redis
 >
 > **Как читать этот документ (AUTH-практика, Michael Nygard):**
 > Записи здесь неизменяемы после принятия. Когда решение пересматривается,

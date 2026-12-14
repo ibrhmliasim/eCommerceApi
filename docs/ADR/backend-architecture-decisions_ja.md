@@ -1,13 +1,13 @@
 # アーキテクチャ決定記録 — 横断的事項
 
-> 対象：バックエンド全体のアーキテクチャ（Laravel 12）とコード構成。
-> ドメイン固有の決定は各ファイル（`auth-audit-decisions.md`、
+> 対象：バックエンド全体のアーキテクチャ（Laravel 13）とコード構成。
+> ドメイン固有の決定は各ファイル（`auth-decisions.md`、
 > `frontend-audit-decisions.md`）に記載する。
 >
 > 形式は他のADRファイルと同じ：記録は承認後に変更不可とし、
 > 見直しは `Supersedes` で参照する新しいADRとして追加する。
 >
-> 番号付け `ARCH-N` は、`auth-audit-decisions.md` の AUTH-N と
+> 番号付け `ARCH-N` は、`auth-decisions.md` の AUTH-N と
 > 重複しないよう独立させている。
 
 ---

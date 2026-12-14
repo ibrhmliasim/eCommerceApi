@@ -1,14 +1,14 @@
 # Architectural Decision Record — Cross-cutting
 
-> Covers: общая архитектура backend (Laravel 12) и организация кода.
-> Domain-specific решения живут в своих файлах (`auth-audit-decisions.md`,
+> Covers: общая архитектура backend (Laravel 13) и организация кода.
+> Domain-specific решения живут в своих файлах (`auth-decisions.md`,
 > `frontend-audit-decisions.md`).
 >
 > Формат тот же, что в остальных ADR-файлах: записи неизменяемы после принятия,
 > пересмотр = новый ADR со ссылкой `Supersedes`.
 >
 > Нумерация `ARCH-N` отдельная, чтобы не пересекаться с AUTH-N из
-> `auth-audit-decisions.md`.
+> `auth-decisions.md`.
 
 ---
 
