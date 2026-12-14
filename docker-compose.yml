@@ -7,6 +7,8 @@ version: "3.8"
 # цикл разработки (Fast Refresh уже есть из коробки).
 
 services:
+  env_file:
+    - .env.docker
   app:
     build:
       context: .
