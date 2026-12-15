@@ -85,7 +85,9 @@
 
 **Status:** Open
 
-**Implementation:** In progress — backend Docker stack создан; end-to-end frontend интеграция и проверка ещё не выполнены.
+**Implementation:** In progress — Backend stack поднят в Docker и проверен: app healthy, app и queue-worker читают
+redis/predis, GET /sanctum/csrf-cookie через nginx (localhost:8000) отдаёт 204 с куками.
+Осталось: проверка с Next.js (login, CSRF, CORS), реальная отправка письма через воркер (после verification/forgot flow), решение по Horizon.
 
 **Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis) уже создан, но его совместная работа с Next.js и cookie-based Sanctum ещё требует end-to-end проверки. В текущем Compose Nginx опубликован на `localhost:8000`; frontend в этом workspace отсутствует, поэтому интеграция не подтверждена. Порт 80 не является обязательным контрактом.
 
