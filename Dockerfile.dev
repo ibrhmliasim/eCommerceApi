@@ -1,4 +1,4 @@
-FROM php:8.4-fpm-alpine
+FROM php:8.5-fpm-alpine
 
 # Системные зависимости под реально используемые расширения:
 # pdo_mysql — Eloquent/MySQL; zip — composer-пакеты; bcmath — точные денежные
@@ -7,7 +7,7 @@ RUN apk add --no-cache \
         libzip-dev \
         mysql-client \
         $PHPIZE_DEPS \
-    && docker-php-ext-install pdo pdo_mysql zip bcmath opcache \
+    && docker-php-ext-install pdo_mysql zip bcmath \
     && apk del $PHPIZE_DEPS
 
 # predis — чистый PHP-клиент (уже в composer.json), ext-redis не требуется.
