@@ -37,81 +37,6 @@
 
 ---
 
-## Открытые вопросы без принятого решения
-
-### ISSUE-3: Exception handling architecture — сложность vs интервью-защищаемость
-
-**Domain:** Backend, архитектурный подход
-
-**Found in:** Разбор `error_code` / `ValidationErrorCodeMapper`, чат "Meeting Chat", 2026-07-31
-
-**Status:** Open
-
-**Implementation:** Not applicable — это открытый архитектурный вопрос, решение пока не выбрано.
-
-**Проблема:**
-Текущая error_code-архитектура (`ApiException`, `ValidationErrorCodeMapper`,
-централизованный `bootstrap/app.php`) даёт полноценную i18n-независимость
-фронта от бэкенда, но заметно сложнее стандартного Laravel-паттерна
-(`messages()` в `FormRequest`, как в предыдущем проекте автора). На момент
-находки автор испытывает трудности с уверенным объяснением механизма
-`ValidationErrorCodeMapper` (маппинг имени правила в код) без пошагового
-разбора.
-
-**Почему это важно:**
-Портфолио-цель — уметь защитить каждое решение на интервью. Архитектура,
-которую сложно объяснить с ходу, рискует не оправдать вложенное время,
-если целевая должность не требует такого уровня i18n-независимости.
-
-**Варианты решения:**
-
-1. Оставить error_code-архитектуру, довести понимание до уверенного —
-   сильнее для decoupled/i18n-кейсов, лучше демонстрирует архитектурную
-   зрелость, если удастся объяснить свободно.
-2. Откатиться на `messages()` в FormRequest — проще защищать, ближе к
-   мейнстрим Laravel-практике, но требует дублирования переводов на
-   бэкенде под каждый язык при будущей мультиязычности.
-
-**Склоняемся к:** Пока не решено — требует времени на практику объяснения,
-не спешить с откатом.
-
----
-
-### ISSUE-4: Проверка Prod-like окружения и интеграция Docker/Nginx с frontend
-
-**Domain:** Fullstack / Infra
-
-**Found in:** Репозиторий `eCommerceApi`, проверка backend Docker stack, 2026-12-12
-
-**Status:** Open
-
-**Implementation:** In progress — Backend stack поднят в Docker и проверен: app healthy, app и queue-worker читают
-redis/predis, GET /sanctum/csrf-cookie через nginx (localhost:8000) отдаёт 204 с куками.
-Осталось: проверка с Next.js (login, CSRF, CORS), реальная отправка письма через воркер (после verification/forgot flow), решение по Horizon.
-
-**Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis) уже создан, но его совместная работа с Next.js и cookie-based Sanctum ещё требует end-to-end проверки. В текущем Compose Nginx опубликован на `localhost:8000`; frontend в этом workspace отсутствует, поэтому интеграция не подтверждена. Порт 80 не является обязательным контрактом.
-
-**Почему это важно:** Нужно проверить заголовки прокси, CORS, CSRF-cookie Sanctum, очереди и API URL в реальном frontend/backend flow.
-
-**Оставшаяся работа:** Проверить backend stack, затем интегрировать и проверить frontend. Общий proxy/monorepo можно рассматривать отдельно, если появится необходимость; порт 80 не является обязательным контрактом.
-
-**Следующий шаг:** Проверить текущий Compose и согласовать API URL с Next.js; закрыть issue после end-to-end проверки backend/frontend и Sanctum cookie flow.
-
-```text
-eCommerceApi/
-├── Dockerfile.dev
-├── docker-compose.yml
-├── .env.docker
-└── docker/
-      ├── entrypoint.sh
-      └── nginx.conf
-
-```
-
----
-
-## Решения приняты — реализация ожидает выполнения
-
 ### ISSUE-1: Email uniqueness ломается при soft-delete -> Account Restoration (30 дней)
 
 **Status:** Decided (-> AUTH-11).
@@ -261,3 +186,101 @@ Pending registration в Redis не является аккаунтом и не �
 **Критерий перехода в `Resolved`:**
 
 Закрыть ISSUE-2 можно после внедрения AUTH-13–18 в рабочий registration/verification flow и прохождения соответствующих backend-тестов. Дополнительная cleanup-инфраструктура для незавершённых регистраций в MySQL тогда не потребуется.
+
+---
+
+### ISSUE-3: Exception handling architecture — сложность vs интервью-защищаемость
+
+**Domain:** Backend, архитектурный подход
+
+**Found in:** Разбор `error_code` / `ValidationErrorCodeMapper`, чат "Meeting Chat", 2026-07-31
+
+**Status:** Open
+
+**Implementation:** Not applicable — это открытый архитектурный вопрос, решение пока не выбрано.
+
+**Проблема:**
+Текущая error_code-архитектура (`ApiException`, `ValidationErrorCodeMapper`,
+централизованный `bootstrap/app.php`) даёт полноценную i18n-независимость
+фронта от бэкенда, но заметно сложнее стандартного Laravel-паттерна
+(`messages()` в `FormRequest`, как в предыдущем проекте автора). На момент
+находки автор испытывает трудности с уверенным объяснением механизма
+`ValidationErrorCodeMapper` (маппинг имени правила в код) без пошагового
+разбора.
+
+**Почему это важно:**
+Портфолио-цель — уметь защитить каждое решение на интервью. Архитектура,
+которую сложно объяснить с ходу, рискует не оправдать вложенное время,
+если целевая должность не требует такого уровня i18n-независимости.
+
+**Варианты решения:**
+
+1. Оставить error_code-архитектуру, довести понимание до уверенного —
+   сильнее для decoupled/i18n-кейсов, лучше демонстрирует архитектурную
+   зрелость, если удастся объяснить свободно.
+2. Откатиться на `messages()` в FormRequest — проще защищать, ближе к
+   мейнстрим Laravel-практике, но требует дублирования переводов на
+   бэкенде под каждый язык при будущей мультиязычности.
+
+**Склоняемся к:** Пока не решено — требует времени на практику объяснения,
+не спешить с откатом.
+
+---
+
+### ISSUE-4: Проверка Prod-like окружения и интеграция Docker/Nginx с frontend
+
+**Domain:** Fullstack / Infra
+
+**Found in:** Репозиторий `eCommerceApi`, проверка backend Docker stack, 2026-12-12
+
+**Status:** Open
+
+**Implementation:** In progress — Backend stack поднят в Docker и проверен: app healthy, app и queue-worker читают
+redis/predis, GET /sanctum/csrf-cookie через nginx (localhost:8000) отдаёт 204 с куками.
+Осталось: проверка с Next.js (login, CSRF, CORS), реальная отправка письма через воркер (после verification/forgot flow), решение по Horizon.
+
+**Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis) уже создан, но его совместная работа с Next.js и cookie-based Sanctum ещё требует end-to-end проверки. В текущем Compose Nginx опубликован на `localhost:8000`; frontend в этом workspace отсутствует, поэтому интеграция не подтверждена. Порт 80 не является обязательным контрактом.
+
+**Почему это важно:** Нужно проверить заголовки прокси, CORS, CSRF-cookie Sanctum, очереди и API URL в реальном frontend/backend flow.
+
+**Оставшаяся работа:** Проверить backend stack, затем интегрировать и проверить frontend. Общий proxy/monorepo можно рассматривать отдельно, если появится необходимость; порт 80 не является обязательным контрактом.
+
+**Следующий шаг:** Проверить текущий Compose и согласовать API URL с Next.js; закрыть issue после end-to-end проверки backend/frontend и Sanctum cookie flow.
+
+```text
+eCommerceApi/
+├── Dockerfile.dev
+├── docker-compose.yml
+├── .env.docker
+└── docker/
+      ├── entrypoint.sh
+      └── nginx.conf
+
+```
+
+---
+
+### ISSUE-5: Хранилище сессий Sanctum — SQL или Redis
+
+**Domain:** Backend / Infra
+
+**Found in:** Документирование Docker session configuration, 2026-12-15
+
+**Status:** Decided (-> AUTH-9)
+
+**Implementation:** Not started
+
+**Проблема:**
+Нужно выбрать хранилище для cookie-based сессий Sanctum. Redis снижает I/O на MySQL и подходит для горизонтального масштабирования, но добавляет отдельную Redis-зависимость для hot path сессий. SQL-пространство уже используется приложением и может хранить стандартную таблицу `sessions`.
+
+**Почему это важно:**
+Выбор влияет на конфигурацию Docker, инвалидацию сессий при reset пароля или бане и поведение при отказе Redis/MySQL.
+
+**Варианты решения:**
+
+1. Хранить сессии в Redis через отдельное подключение `sessions`.
+2. Хранить сессии в MySQL через стандартный Laravel `database` driver.
+
+**Склоняемся к:** Вариант 2 для текущего MVP и единственного VPS-инстанса: меньше инфраструктурной сложности, а Redis остаётся для очередей и временных auth-состояний. При горизонтальном масштабировании решение пересматривается.
+
+---
