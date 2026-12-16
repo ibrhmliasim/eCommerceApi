@@ -231,32 +231,31 @@ Pending registration в Redis не является аккаунтом и не �
 
 **Domain:** Fullstack / Infra
 
-**Found in:** Репозиторий `eCommerceApi`, проверка backend Docker stack, 2026-12-12
+**Found in:** Репозиторий `onlineShopApi`, проверка backend Docker stack, 2026-12-12
 
-**Status:** Open
+**Status:** Resolved
 
-**Implementation:** In progress — Backend stack поднят в Docker и проверен: app healthy, app и queue-worker читают
-redis/predis, GET /sanctum/csrf-cookie через nginx (localhost:8000) отдаёт 204 с куками.
-Осталось: проверка с Next.js (login, CSRF, CORS), реальная отправка письма через воркер (после verification/forgot flow), решение по Horizon.
+**Implementation:** Verified (2026-12-16)
 
-**Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis) уже создан, но его совместная работа с Next.js и cookie-based Sanctum ещё требует end-to-end проверки. В текущем Compose Nginx опубликован на `localhost:8000`; frontend в этом workspace отсутствует, поэтому интеграция не подтверждена. Порт 80 не является обязательным контрактом.
+**Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis, queue worker) был создан, но его совместная работа с Next.js и cookie-based Sanctum не была проверена на реальном frontend/backend flow. Проверка на хосте упёрлась в сломанный Node из Homebrew (`libllhttp`), поэтому frontend тоже переведён в Docker.
 
-**Почему это важно:** Нужно проверить заголовки прокси, CORS, CSRF-cookie Sanctum, очереди и API URL в реальном frontend/backend flow.
+**Почему это важно:** Нужно было убедиться, что заголовки прокси, CORS, CSRF-cookie Sanctum, очередь и API URL работают вместе, а не по отдельности.
 
-**Оставшаяся работа:** Проверить backend stack, затем интегрировать и проверить frontend. Общий proxy/monorepo можно рассматривать отдельно, если появится необходимость; порт 80 не является обязательным контрактом.
+**Решение:** Frontend (Next.js) запущен в Docker и работает вместе с backend-стеком. Единая локальная среда: DB, backend и frontend поднимаются через Docker.
 
-**Следующий шаг:** Проверить текущий Compose и согласовать API URL с Next.js; закрыть issue после end-to-end проверки backend/frontend и Sanctum cookie flow.
+**Подтверждено:**
 
-```text
-eCommerceApi/
-├── Dockerfile.dev
-├── docker-compose.yml
-├── .env.docker
-└── docker/
-      ├── entrypoint.sh
-      └── nginx.conf
+- Backend Docker stack, PHP-FPM + Nginx, MySQL + Redis: работают
+- `GET /sanctum/csrf-cookie`: `204`
+- Frontend на `localhost:3000`: `200`
+- CORS и `SANCTUM_STATEFUL_DOMAINS`: настроены корректно
+- Login через frontend: сессионная кука с `HttpOnly` и `XSRF-TOKEN` выставляются
+- Registration frontend → backend: `201`
+- Welcome / VerifyEmail notifications обработаны воркером (`DONE`)
 
-```
+**Изменение scope (2026-12-16):** Первоначальный критерий закрытия включал полный цикл сессии. Проверка `/me` после обновления страницы, записи в `sessions` и logout вынесена в ISSUE-6: это отдельная задача, а не часть проверки инфраструктуры.
+
+**Примечание:** `DONE` у уведомлений подтверждает обработку задания, но не доставку письма в реальный ящик (Refs: docs/ADR/auth-decisions.md -> #AUTH-5).
 
 ---
 
@@ -282,5 +281,21 @@ eCommerceApi/
 2. Хранить сессии в MySQL через стандартный Laravel `database` driver.
 
 **Склоняемся к:** Вариант 2 для текущего MVP и единственного VPS-инстанса: меньше инфраструктурной сложности, а Redis остаётся для очередей и временных auth-состояний. При горизонтальном масштабировании решение пересматривается.
+
+---
+
+### ISSUE-6: Проверка жизненного цикла Sanctum-сессии (/me, sessions, logout)
+
+**Domain:** Backend / Fullstack
+
+**Found in:** Закрытие ISSUE-4, 2026-12-16
+
+**Status:** Open
+
+**Implementation:** Not started
+
+**Проблема:** После перехода на database-сессии и запуска frontend в Docker не проверены три шага: `GET /me` возвращает `200` после обновления страницы, в таблице `sessions` появляется строка с `user_id`, после logout `/me` даёт `401` и строка удалена.
+
+**Связано с:** ISSUE-4, AUTH-9
 
 ---
