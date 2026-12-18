@@ -17,10 +17,13 @@
 ```
 ### ISSUE-N: Короткое название
 
-**Domain:** Backend / Frontend / Fullstack
-**Found in:** контекст, где обнаружено (файл, чат, дата)
-**Status:** `Open` (решение не принято) / `Decided (-> AUTH-X)` (решение принято) / `Resolved (-> AUTH-X)` (реализация проверена) / `Won't Fix`.
-**Implementation:** `Not started` / `In progress` / `Verified` / `Not applicable`.
+| | |
+|---|---|
+| **Domain** | Backend / Frontend / Fullstack |
+| **Found in** | контекст, где обнаружено (файл, чат, дата) |
+| **Status** | `Open` / `Decided (-> AUTH-X)` / `Resolved (-> AUTH-X)` / `Won't Fix` |
+| **Implementation** | `Not started` / `In progress` / `Verified` / `Not applicable` |
+| **Related** | AUTH-X / ISSUE-N / — |
 
 **Проблема:**
 Что именно не так, конкретно.
@@ -39,12 +42,13 @@
 
 ### ISSUE-1: Email uniqueness ломается при soft-delete -> Account Restoration (30 дней)
 
-**Status:** Decided (-> AUTH-11).
-
-- **Implementation:** Not started — restore flow и pruning отсутствуют в коде. Решение принято 2026-11-20, срок восстановления уточнён 2026-12-12.
-- **Domain:** Backend / Auth
-- **Found in:** `AuthService.php` разбор, чат "Meeting Chat", 2026-07-31
-- **Related:** `AUTH-9`, `AUTH-10`, `AUTH-11`, `AUTH-15`, `AUTH-17`
+| | |
+|---|---|
+| **Domain** | Backend / Auth |
+| **Found in** | `AuthService.php` разбор, чат "Meeting Chat", 2026-07-31 |
+| **Status** | Decided (-> AUTH-11) |
+| **Implementation** | Not started — restore flow и pruning отсутствуют в коде. Решение принято 2026-11-20, срок восстановления уточнён 2026-12-12 |
+| **Related** | AUTH-9, AUTH-10, AUTH-11, AUTH-15, AUTH-17 |
 
 #### 1. Описание проблемы
 
@@ -125,13 +129,13 @@
 
 ### ISSUE-2: Незащищённая регистрация позволяет «застолбить» чужой email
 
-**Domain:** Backend (архитектурное решение), затрагивает AUTH-7, AUTH-8
-
-**Found in:** обсуждение ISSUE-1, чат "Meeting Chat", 2026-07-31
-
-**Status:** Decided (-> AUTH-13–18).
-
-**Implementation:** Not started — регистрационный поток в коде ещё создаёт `User` до verification.
+| | |
+|---|---|
+| **Domain** | Backend (архитектурное решение) |
+| **Found in** | обсуждение ISSUE-1, чат "Meeting Chat", 2026-07-31 |
+| **Status** | Decided (-> AUTH-13–18) |
+| **Implementation** | Not started — регистрационный поток в коде ещё создаёт `User` до verification |
+| **Related** | AUTH-7, AUTH-8, AUTH-13–18 |
 
 **Проблема:**
 
@@ -191,13 +195,13 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### ISSUE-3: Exception handling architecture — сложность vs интервью-защищаемость
 
-**Domain:** Backend, архитектурный подход
-
-**Found in:** Разбор `error_code` / `ValidationErrorCodeMapper`, чат "Meeting Chat", 2026-07-31
-
-**Status:** Open
-
-**Implementation:** Not applicable — это открытый архитектурный вопрос, решение пока не выбрано.
+| | |
+|---|---|
+| **Domain** | Backend, архитектурный подход |
+| **Found in** | Разбор `error_code` / `ValidationErrorCodeMapper`, чат "Meeting Chat", 2026-07-31 |
+| **Status** | Open |
+| **Implementation** | Not applicable — это открытый архитектурный вопрос, решение пока не выбрано |
+| **Related** | — |
 
 **Проблема:**
 Текущая error_code-архитектура (`ApiException`, `ValidationErrorCodeMapper`,
@@ -229,13 +233,13 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### ISSUE-4: Проверка Prod-like окружения и интеграция Docker/Nginx с frontend
 
-**Domain:** Fullstack / Infra
-
-**Found in:** Репозиторий `onlineShopApi`, проверка backend Docker stack, 2026-12-12
-
-**Status:** Resolved
-
-**Implementation:** Verified (2026-12-16)
+| | |
+|---|---|
+| **Domain** | Fullstack / Infra |
+| **Found in** | Репозиторий `onlineShopApi`, проверка backend Docker stack, 2026-12-12 |
+| **Status** | Resolved |
+| **Implementation** | Verified (2026-12-16) |
+| **Related** | ISSUE-6, AUTH-5 |
 
 **Проблема:** Backend Docker-стек (PHP-FPM, Nginx, MySQL, Redis, queue worker) был создан, но его совместная работа с Next.js и cookie-based Sanctum не была проверена на реальном frontend/backend flow. Проверка на хосте упёрлась в сломанный Node из Homebrew (`libllhttp`), поэтому frontend тоже переведён в Docker.
 
@@ -261,13 +265,13 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### ISSUE-5: Хранилище сессий Sanctum — SQL или Redis
 
-**Domain:** Backend / Infra
-
-**Found in:** Документирование Docker session configuration, 2026-12-15
-
-**Status:** Decided (-> AUTH-9)
-
-**Implementation:** Not started
+| | |
+|---|---|
+| **Domain** | Backend / Infra |
+| **Found in** | Документирование Docker session configuration, 2026-12-15 |
+| **Status** | Decided (-> AUTH-9) |
+| **Implementation** | Not started |
+| **Related** | AUTH-9 |
 
 **Проблема:**
 Нужно выбрать хранилище для cookie-based сессий Sanctum. Redis снижает I/O на MySQL и подходит для горизонтального масштабирования, но добавляет отдельную Redis-зависимость для hot path сессий. SQL-пространство уже используется приложением и может хранить стандартную таблицу `sessions`.
@@ -286,16 +290,36 @@ Pending registration в Redis не является аккаунтом и не �
 
 ### ISSUE-6: Проверка жизненного цикла Sanctum-сессии (/me, sessions, logout)
 
-**Domain:** Backend / Fullstack
-
-**Found in:** Закрытие ISSUE-4, 2026-12-16
-
-**Status:** Open
-
-**Implementation:** Not started
+| | |
+|---|---|
+| **Domain** | Backend / Fullstack |
+| **Found in** | Закрытие ISSUE-4, 2026-12-16 |
+| **Status** | Open |
+| **Implementation** | Not started |
+| **Related** | ISSUE-4, AUTH-9 |
 
 **Проблема:** После перехода на database-сессии и запуска frontend в Docker не проверены три шага: `GET /me` возвращает `200` после обновления страницы, в таблице `sessions` появляется строка с `user_id`, после logout `/me` даёт `401` и строка удалена.
 
-**Связано с:** ISSUE-4, AUTH-9
+---
+
+### ISSUE-7: Просроченный soft-deleted email блокирует verification
+
+| | |
+|---|---|
+| **Domain** | Backend / Auth |
+| **Found in** | AUTH-11, сценарий регистрации после истечения 30-дневного окна |
+| **Status** | Open |
+| **Implementation** | Not started |
+| **Related** | AUTH-11, AUTH-15 |
+
+**Проблема:** После истечения окна `/register` считает email свободным и идёт в Redis pending flow, но trashed-запись ещё физически лежит в `users`. До ежедневного `model:prune` `UNIQUE` на `email` блокирует `User::create()` в verify.
+
+**Склоняемся к:** В verify удалять просроченную trashed-запись и создавать нового `User` строго в одной `DB::transaction`, с `onlyTrashed()->where('email', ...)->lockForUpdate()`. Срок повторно проверять под блокировкой; на точной границе 30 дней запись считается просроченной.
+
+Один источник правды — scope `expiredSoftDeleted()`, используемый в `prunable()`, `/register` и verify. `model:prune` оставить для очистки аккаунтов, которые не вернутся.
+
+При конкурентном verify второй запрос после блокировки не найдёт trashed-запись и может получить `UNIQUE`; эту ошибку нужно перехватить и вернуть понятный ответ (`EMAIL_ALREADY_CONFIRMED` / `EMAIL_TAKEN`).
+
+**Критерий завершения:** Просроченный trashed `User` удаляется и новый создаётся атомарно; открытое окно не удаляется; rollback отменяет `forceDelete()`; параллельные verify не дают `500`; scope истечения одинаков для register, verify и prune.
 
 ---
